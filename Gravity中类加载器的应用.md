@@ -26,7 +26,7 @@
 ### 解决`NoClassDefFoundError`
 为了解决上述问题，我们对类加载器做了调整，如下图：<br>
 ![image](https://user-images.githubusercontent.com/20350733/169438382-cd5df284-dc00-4786-aa08-9c592bd75a28.png)<br>
-（图3：类加载器调整后，以spring boot举例项目在环境部署中实际类加载器的架构）<br><br>
+（图3：类加载器调整后，以`spring boot`举例项目在环境部署中实际类加载器的架构）<br><br>
 这时候左边的`AgentPluginClassLoader`负责加载我们插件的定义，而右侧的`AgentPluginClassLoader`负责加载拦截器，这时候拦截器真正生效的时候，遇到需要加载的业务`class`，JVM首先委托右边的`AgentPluginClassLoader`负责加载，此时虽然`AgentPluginClassLoader`中没有业务的`class`，但是根据双亲委托，最终可以委托父`classLoader`也就是`LaunchedURLClassLoader`加载到目标业务`class`,在此阶段初步解决了织入不生效方面的问题。
 
 ### 满帮`Mesh`遇到的问题
