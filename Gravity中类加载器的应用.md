@@ -58,7 +58,7 @@ A a= (A) target;
 1. 让Mock同学改造纯走反射模式，不声明使用任何我们打到插件中的class
 2. 改造AgentPluginClassLoader，插件本身是否走双亲委托各自控制
 
-于是评估了下方案，感觉方案一的确不是那么友好，Mock同学反馈感觉改造起来也太痛苦了，同时想了下，如果自己以后新开发的插件遇到class冲突也这样，也会很痛苦的。想了下，还是选择方案二，继续改造AgentPluginClassLoader，于是调整如下图：
+于是评估了下方案，感觉方案一的确不是那么友好，Mock同学反馈感觉改造起来也太痛苦了，同时想了下，如果自己以后新开发的插件遇到class冲突也这样，也会很痛苦的。想了下，还是选择方案二，继续改造AgentPluginClassLoader，于是调整如下图：<br>
 ![image](https://user-images.githubusercontent.com/20350733/169442998-c0744d57-aae1-4d58-b155-777d336b510d.png)<br>
 （图5：类加载器调整后，以spring boot举例项目在环境部署中实际类加载器的架构）
 
