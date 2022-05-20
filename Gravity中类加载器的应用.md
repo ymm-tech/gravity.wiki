@@ -1,8 +1,8 @@
 ## `Gravity`类加载器的发展历程
 简述一下在`Gravity`建设过程中有关类加载器的使用
 ### 本地开发
-`agent`本身是由`AppClassLoader`加载([The agent class will be loaded by the system class loader](https://docs.oracle.com/javase/8/docs/api/java/lang/instrument/package-summary.html#package.description))，为了加载插件定义，我们定义了AgentPluginClassLoader，该类加载器用于加载插件的定义，插件的拦截器等。所以一开始的设计如下：<br>
-![image](https://user-images.githubusercontent.com/20350733/169434319-252e0f23-05f9-41ca-9f89-22634ee81fd7.png)<br>（图1：AgentPluginClassLoader设计的初始方案）<br>
+`agent`本身是由`AppClassLoader`加载([The agent class will be loaded by the system class loader](https://docs.oracle.com/javase/8/docs/api/java/lang/instrument/package-summary.html#package.description))，为了加载插件定义，我们定义了`AgentPluginClassLoader`，该类加载器用于加载插件的定义，插件的拦截器等。所以一开始的设计如下：<br>
+![image](https://user-images.githubusercontent.com/20350733/169434319-252e0f23-05f9-41ca-9f89-22634ee81fd7.png)<br>（图1：`AgentPluginClassLoader`设计的初始方案）<br>
 在此阶段，都处于本地开发阶段，字节码织入在本地开发模式下都按照预期的情况植入与生效
 ### 部署至环境
 项目在本地正常开发，运行，但是当应用部署至环境时，字节码是正常植入了，目标实体也成功初始化了，但是切面真正运行时使用到业务`class`的地方都出现了`NoClassDefFoundError`，经过定位发现，以`spring boot`项目举例，如下：<br>
@@ -31,7 +31,7 @@
 
 ### 满帮`Mesh`遇到的问题
 至此`Gravity`已经整体上线稳定半年左右。<br><br>
-这时候要搞满帮Mesh(满帮`Mesh`方案，一站式解决`RPC`，`MQ`，`Redis`，`Config`等中间件组件无感升级方案，后续即将开源，敬请期待)，在为满帮`Mesh`评估的时候，想了想类加载器怕是又要改造:smile:，具体原因是从`Gravity`角度看待出发的话是满帮`Mesh`是轻`SDK`，重插件形式，将很多组件会打包到插件中，比如各个驱动，工具包等，这时候会出现一个问题，目前的`AgentPluginClassLoader`是走正常双亲委托模式，如果业务的ClassLoader中也有我们所需的驱动/工具类，走双亲委托的话，会优先使用业务提供的驱动/工具类，这时候极其容易产生版本的冲突，插件反而受到了业务的`ClassLoader`的污染。当时想了两个解决方案：
+这时候要搞满帮Mesh(满帮`Mesh`方案，一站式解决`RPC`，`MQ`，`Redis`，`Config`等中间件组件无感升级方案，后续即将开源，敬请期待)，在为满帮`Mesh`评估的时候，想了想类加载器怕是又要改造:smile:，具体原因是从`Gravity`角度看待出发的话是满帮`Mesh`是轻`SDK`，重插件形式，将很多组件会打包到插件中，比如各个驱动，工具包等，这时候会出现一个问题，目前的`AgentPluginClassLoader`是走正常双亲委托模式，如果业务的`ClassLoader`中也有我们所需的驱动/工具类，走双亲委托的话，会优先使用业务提供的驱动/工具类，这时候极其容易产生版本的冲突，插件反而受到了业务的`ClassLoader`的污染。当时想了两个解决方案：
 
 1. 所有插件依赖的驱动/工具包做`shade`，修改包名。
 2. 调整`AgentPluginClassLoader`的加载顺序，走非双亲委托模式，优先从`AgentPluginClassLoader`加载，再委托父类加载器加载。
@@ -47,7 +47,7 @@
 因为类加载器层面实现了隔离，满帮`Mesh`依赖驱动与目标业务依赖驱动完全隔离，互不影响。
 
 ### 满帮`Mock`遇到的问题
-经过上述调整，产生了新的问题，这时候Mock同学找来了，说他们的插件，为什么发到环境上会出现`java.lang.ClassCastException: A cannot be cast to A` ，明明是相同的class，但是却无法转换的问题:sweat_smile:。精简一下问题代码，如下：
+经过上述调整，产生了新的问题，这时候`Mock`同学找来了，说他们的插件，为什么发到环境上会出现`java.lang.ClassCastException: A cannot be cast to A` ，明明是相同的class，但是却无法转换的问题:sweat_smile:。精简一下问题代码，如下：
 ```java
 A a= (A) target;
 ```
@@ -66,7 +66,7 @@ A a= (A) target;
 
 ### 满帮`APM`遇到的问题
 经过上述调整，`Gravity`侧又稳定运行了一段时间。:smile:
-这时候开发满帮`APM`插件（`Application Performance Management`）的同学找过来了，他们正准备做一整套打点监控，针对底层驱动进行拦截切入，切用户的驱动肯定是没问题的，但是如果`Mesh`化改造的话，驱动都由插件加载了，他们切不到了，可能就白做功了，具体原因是因为Gravity内部有个判断逻辑，如果发现需要增强的目标类是由`AgentPluginClassLoader`加载的话，会跳过增强，其实就是避免插件之间互相拦截，产生切面层面上递归循环问题。
+这时候开发满帮`APM`插件（`Application Performance Management`）的同学找过来了，他们正准备做一整套打点监控，针对底层驱动进行拦截切入，切用户的驱动肯定是没问题的，但是如果`Mesh`化改造的话，驱动都由插件加载了，他们切不到了，可能就白做功了，具体原因是因为`Gravity`内部有个判断逻辑，如果发现需要增强的目标类是由`AgentPluginClassLoader`加载的话，会跳过增强，其实就是避免插件之间互相拦截，产生切面层面上递归循环问题。
 
 思考了下，提供两个解决方案：
 1. 让`APM`开发同学在开发切业务驱动的同时，修改一下我们`Mesh`插件打包的驱动`class`，从源码层面直接植入期望的打点
