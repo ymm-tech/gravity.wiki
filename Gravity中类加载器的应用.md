@@ -47,7 +47,56 @@ spring boot项目的类加载器可能还会因为引入web而类加载器还略
 因为类加载器层面实现了隔离，满帮Mesh依赖驱动与目标业务依赖驱动完全隔离，互不影响。
 
 ### 满帮Mock遇到的问题
-经过上述调整，产生了新的问题，这时候Mock同学找来了，说他们的插件，为什么发到环境上会出现java.lang.ClassCastException: A cannot be cast to A ，明明是相同的class，但是却无法转换的问题。:sweat_smile:
+经过上述调整，产生了新的问题，这时候Mock同学找来了，说他们的插件，为什么发到环境上会出现`java.lang.ClassCastException: A cannot be cast to A` ，明明是相同的class，但是却无法转换的问题:sweat_smile:。精简一下问题代码，如下：
+```java
+A a= (A) target;
+```
+定位了一下，原因是在拦截器中，获取业务的对象我们先叫做target，该对象的class是 A，同时该A刚好是某个驱动的class，该target的class A由业务的ClassLoader负责加载的。再看在拦截器中，声明了A a，这时候声明的class A会在该方法第一次调用时，会委托当前拦截器的ClassLoader也就是AgentPluginClassLoader加载，因为该驱动刚好因为Mesh开发，打到了我们的插件中，而为了Mesh的驱动不受用户引入的驱动而影响，做了上图4的改造，AgentPluginClassLoader走的非双亲委托模式，所以这个时候class A是由AgentPluginClassLoader加载的。这就是问题的所在，target的确是class A，但是这个class是由用户类加载器加载的，声明的A a，它的class是由AgentPluginClassLoader加载的，看起来同名的class，却是由两个不同ClassLoader加载的，根本就是两个class对象，自然就无法强转了。
+
+针对这个问题当时想了两个解决方案：
+
+1. 让Mock同学改造纯走反射模式，不声明使用任何我们打到插件中的class
+2. 改造AgentPluginClassLoader，插件本身是否走双亲委托各自控制
+
+于是评估了下方案，感觉方案一的确不是那么友好，Mock同学反馈感觉改造起来也太痛苦了，同时想了下，如果自己以后新开发的插件遇到class冲突也这样，也会很痛苦的。想了下，还是选择方案二，继续改造AgentPluginClassLoader，于是调整如下图：
+![image](https://user-images.githubusercontent.com/20350733/169442998-c0744d57-aae1-4d58-b155-777d336b510d.png)<br>
+（图5：类加载器调整后，以spring boot举例项目在环境部署中实际类加载器的架构）
+
+由插件定义(io.manbang.gravity.plugin.PluginDefine#isDelegated)告诉我们具体的拦截器到底是否走双亲委托，像Mock这种场景，就需要走双亲委托，使用业务提供的class，而Mesh场景，就需要走非双亲委托，避免被业务的引入的驱动所影响。
+
+### 满帮APM遇到的问题
+经过上述调整，Gravity侧又稳定运行了一段时间。:smile:
+这时候开发满帮APM插件（Application Performance Management）的同学找过来了，他们正准备做一整套打点监控，针对底层驱动进行拦截切入，切用户的驱动肯定是没问题的，但是如果Mesh化改造的话，驱动都由插件加载了，他们切不到了，可能就白做功了，具体原因是因为Gravity内部有个判断逻辑，如果发现需要增强的目标类是由AgentPluginClassLoader加载的话，会跳过增强，其实就是避免插件之间互相拦截，产生切面层面上递归循环问题。
+
+思考了下，提供两个解决方案：
+1. 让APM开发同学在开发切业务驱动的同时，修改一下我们Mesh插件打包的驱动class，从源码层面直接植入期望的打点
+2. 从AgentPluginClassLoader角度出发，提供插件之间互切能力
+
+评估了一下方案，其实Mesh插件的驱动源码是掌握在自己手里的，但是让APM同学重新又为Mesh驱动改一套又得重新开发一次，有点麻烦。而且调整驱动源码，修改，重新打包，的确麻烦。
+于是还是调整AgentPluginClassLoader，让插件支持互切，这一次变动，类加载器架构上没有变动，只是增强字节码的判断有调整，代码片段如下：
+```java
+private AgentPluginClassLoader getClassLoader(ClassLoader classLoader, String targetClass) {
+        AgentPluginClassLoader agentClassLoader;
+        if (classLoader instanceof AgentPluginClassLoader) {
+            if (pluginDefine.ignoreEnhanceAgentClass()) {
+                log.info(String.format("The current classLoader is instanceof AgentPluginClassLoader , pluginDefine: %s is user space, ignore transform: %s", pluginDefine.getName(), targetClass));
+                agentClassLoader = null;
+            } else {
+                log.info(String.format("The current classLoader is instanceof AgentPluginClassLoader , pluginDefine: %s , transform: %s", pluginDefine.getName(), targetClass));
+                agentClassLoader = (AgentPluginClassLoader) classLoader;
+            }
+        } else {
+            if (pluginDefine.isDelegated()) {
+                log.info(String.format("The current classLoader is %s , pluginDefine: %s is delegated , transform: %s", classLoader, pluginDefine.getName(), targetClass));
+                agentClassLoader = CLASS_DELEGATION_LOADER_MAP.computeIfAbsent(classLoader, c -> new AgentPluginClassLoader(c, true));
+            } else {
+                log.info(String.format("The current classLoader is %s , pluginDefine: %s , transform: %s", classLoader, pluginDefine.getName(), targetClass));
+                agentClassLoader = CLASS_LOADER_MAP.computeIfAbsent(classLoader, c -> new AgentPluginClassLoader(c, false));
+            }
+        }
+        return agentClassLoader;
+    }
+```
 
 
 
