@@ -139,3 +139,65 @@ public class Premain {
     }
 }
 ```
+`pom`配置
+```java
+<!--增加asm依赖-->
+<dependencies>
+        <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm</artifactId>
+            <version>9.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm-util</artifactId>
+            <version>9.2</version>
+        </dependency>
+    </dependencies>
+<!--增加manifest配置，也可以自己手动配置文件-->
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Premain-Class>
+                                io.manbang.asm.demo.Premain
+                            </Premain-Class>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+                         
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.2.4</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+```
+无论是命令行启动测试用例，还是在`ide`中启动测试用例，在`VM Options`中加上`-javaagent:jarpath[=options]`配置，示例如下：指向`java agent jar`包
+```java
+-javaagent:your\path\asm-demo-1.0-SNAPSHOT.jar
+```
+启动后命令行`CargoTest`的`main`方法后，控制台输出如下：
+```java
+start.......
+publish cargo success...
+end.......
+```
+可以看到相关的织入逻辑已经成功织入目标`class`中，这个简单的示例只是演示`agent`如何使用，还有一些其他的问题没有考虑，比如`agent`由`system class loader`负责加载，如果用户也引入了`asm`相关包，如何解决类的冲突，与用户资源如何隔离，如何发现用户的资源等等问题。
+
+
+
