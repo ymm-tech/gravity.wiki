@@ -24,3 +24,118 @@
   public static void agentmain(String agentArgs);
 ````
 `attach`模式`java agent`也是由`system class loader`负责加载`（ClassLoader.getSystemClassLoader）`。
+
+###二、Java Agent示例
+目标代码：
+```java
+package io.manbang.asm.demo;
+ 
+/**
+ * @author weilong.hu
+ * @since 2021/11/23 14:17
+ */
+public class CargoTest {
+    public static void main(String[] args){
+        publishCargo();
+    }
+ 
+    /**
+     * 发货
+     */
+    public static void publishCargo() {
+        System.out.println("publish cargo success...");
+    }
+}
+```
+`java agent`代码
+```java
+package io.manbang.asm.demo;
+ 
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+ 
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
+import java.security.ProtectionDomain;
+ 
+/**
+ * @author weilong.hu
+ * @since 2021/09/24 10:14
+ */
+public class Premain {
+ 
+    public static void premain(String agentArgs, Instrumentation inst) {
+        inst.addTransformer(new ClassFileTransformer() {
+            @Override
+            public byte[] transform(ClassLoader loader,
+                                    String className,
+                                    Class<?> classBeingRedefined,
+                                    ProtectionDomain protectionDomain,
+                                    byte[] classfileBuffer) {
+                if ("io/manbang/asm/demo/CargoTest".equals(className)) {
+                    final ClassReader classReader = new ClassReader(classfileBuffer);
+                    final ClassWriter classWriter = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+                    //处理
+                    final ClassVisitor classVisitor = new MyClassVisitor(classWriter);
+                    classReader.accept(classVisitor, ClassReader.SKIP_DEBUG);
+                    final byte[] data = classWriter.toByteArray();
+                    return data;
+                }
+                return null;
+            }
+        });
+    }
+ 
+    public static class MyClassVisitor extends ClassVisitor implements Opcodes {
+        public MyClassVisitor(ClassVisitor cv) {
+            super(ASM5, cv);
+        }
+ 
+        @Override
+        public void visit(int version, int access, String name, String signature,
+                          String superName, String[] interfaces) {
+            cv.visit(version, access, name, signature, superName, interfaces);
+        }
+ 
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+            MethodVisitor mv = cv.visitMethod(access, name, desc, signature,
+                    exceptions);
+            //Base类中有两个方法：无参构造以及process方法，这里不增强构造方法
+            if (name.equals("publishCargo") && mv != null) {
+                mv = new MyMethodVisitor(mv);
+            }
+            return mv;
+        }
+ 
+        class MyMethodVisitor extends MethodVisitor implements Opcodes {
+            public MyMethodVisitor(MethodVisitor mv) {
+                super(Opcodes.ASM5, mv);
+            }
+ 
+            @Override
+            public void visitCode() {
+                super.visitCode();
+                mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+                mv.visitLdcInsn("start.......");
+                mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
+            }
+ 
+            @Override
+            public void visitInsn(int opcode) {
+                if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)
+                        || opcode == Opcodes.ATHROW) {
+                    //方法在返回之前，打印"end"
+                    mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+                    mv.visitLdcInsn("end.......");
+                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
+                }
+                mv.visitInsn(opcode);
+            }
+        }
+    }
+}
+```
