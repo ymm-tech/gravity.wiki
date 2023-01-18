@@ -140,7 +140,7 @@ public class Premain {
 }
 ```
 `pom`配置
-```java
+```xml
 <!--增加asm依赖-->
 <dependencies>
         <dependency>
@@ -401,7 +401,7 @@ java  -classpath ".;./bin;%JAVA_HOME%/lib/sa-jdi.jar" -Dsun.jvm.hotspot.tools.jc
 如果还有一些特殊的过滤需求，比如目前这种方式如果在两个`ClassLoader`中有两个相同的`class`类名，会出现文件覆盖现象，可以自己定义导出规则。
 ```xml
 <!--首先项目中引入sa-jdi.jar-->
-<dependency>
+        <dependency>
             <groupId>jdk.tools</groupId>
             <artifactId>jdk.tools</artifactId>
             <version>1.8</version>
@@ -409,3 +409,77 @@ java  -classpath ".;./bin;%JAVA_HOME%/lib/sa-jdi.jar" -Dsun.jvm.hotspot.tools.jc
             <systemPath>${JAVA_HOME}/lib/sa-jdi.jar</systemPath>
         </dependency>
 ```
+```java
+import sun.jvm.hotspot.oops.InstanceKlass;
+import sun.jvm.hotspot.tools.jcore.ClassFilter;
+ 
+public class MyFilter implements ClassFilter {
+    @Override
+    public boolean canInclude(InstanceKlass kls) {
+        if(kls.getClassLoader()!=null){
+            final String s = kls.getClassLoader().getKlass().getName().asString();
+            if(!s.contains("AppClassLoader")){
+                return false;
+            }
+        }
+        String klassName = kls.getName().asString();
+        return klassName.startsWith("com/dianping/lion/client");
+    }
+ 
+}
+```
+上述命令行再新增`-Dsun.jvm.hotspot.tools.jcore.filter=MyFilter`配置，就可以使用自定义过滤逻辑，导出`AppClassLoader`下的`com/dianping/lion/client`包下的类。甚至可以复制`sun.jvm.hotspot.tools.jcore.ClassDump`的代码，自定义一些导出逻辑配置，翻看`sun.jvm.hotspot.tools.jcore.ClassDump`源码，可以看到是如何找到过滤器的。
+```java
+//MyClassDump#run
+public void run() {
+......
+dirName = System.getProperty("sun.jvm.hotspot.tools.jcore.filter", "sun.jvm.hotspot.tools.jcore.PackageNameFilter");
+ 
+                try {
+                    Class filterClass = Class.forName(dirName);
+                    if (this.pkgList == null) {
+                        this.classFilter = (ClassFilter) filterClass.newInstance();
+                    } else {
+                        Constructor con = filterClass.getConstructor(String.class);
+                        this.classFilter = (ClassFilter) con.newInstance(this.pkgList);
+                    }
+                } catch (Exception var5) {
+                    System.err.println("Warning: Can not create class filter!");
+                }
+......
+}
+//sun.jvm.hotspot.tools.jcore.PackageNameFilter#PackageNameFilter()
+ public PackageNameFilter() {
+        this(System.getProperty("sun.jvm.hotspot.tools.jcore.PackageNameFilter.pkgList"));
+}
+//sun.jvm.hotspot.tools.jcore.PackageNameFilter#canInclude
+public boolean canInclude(InstanceKlass kls) {
+    String klassName = kls.getName().asString().replace('/', '.');
+    int len = this.pkgList.length;
+    if (len == 0) {
+        return true;
+    } else {
+        for(int i = 0; i < len; ++i) {
+            if (klassName.startsWith((String)this.pkgList[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+```
+
+### 相关参考：
+
+manifest：https://docs.oracle.com/javase/10/docs/specs/jar/jar.html#jar-manifest 
+
+                 https://docs.oracle.com/javase/tutorial/deployment/jar/manifestindex.html 
+
+Java Agent：https://nullwy.me/2018/10/java-agent/
+
+bytecode：https://docs.oracle.com/javase/specs/jvms/se8/html/index.html
+
+                   https://dzone.com/articles/introduction-to-java-bytecode
+
+dump：https://www.iteye.com/blog/rednaxelafx-727938
+
