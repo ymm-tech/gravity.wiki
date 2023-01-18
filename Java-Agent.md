@@ -7,20 +7,20 @@
 
 `JVM`命令行启动配置模式：
 
-    首先命令行需要增加`-javaagent:jarpath[=options]`参数，`jarpath`为`java agent Jar`包的路径，`agent Jar`中的`manifest`文件必须包含`Premain-Class`属性，属性值为`agent class`，该类必须包含`premain`方法，`premain`方法可以有两种形式：
+首先命令行需要增加`-javaagent:jarpath[=options]`参数，`jarpath`为`java agent Jar`包的路径，`agent Jar`中的`manifest`文件必须包含`Premain-Class`属性，属性值为`agent class`，该类必须包含`premain`方法，`premain`方法可以有两种形式：
 
                     `public static void premain(String agentArgs, Instrumentation inst)`; （两个方法同时出现时，该方法优先级较高）
 
                     `public static void premain(String agentArgs)`;
 
-   `java agent`由`system class loader`负责加载`（ClassLoader.getSystemClassLoader）`，所以在`premain`阶段，很多时候是看不到当前目标程序引用的资源的。通过`agentArgs`可以获取到`Agent`配置的`options`，具体参数的解析需要由`Agent`自身解析。
+`java agent`由`system class loader`负责加载`（ClassLoader.getSystemClassLoader）`，所以在`premain`阶段，很多时候是看不到当前目标程序引用的资源的。通过`agentArgs`可以获取到`Agent`配置的`options`，具体参数的解析需要由`Agent`自身解析。
 
     `JVM`启动后`Attach`模式：
 
-    在目标`JVM`启动后`attach`上去，`agent Jar`中的`manifest`文件必须包含`Agent-Class`属性，属性值为`agent class`，该类必须包含`agentmain`方法，`agentmain`方法可以有两种形式：
+在目标`JVM`启动后`attach`上去，`agent Jar`中的`manifest`文件必须包含`Agent-Class`属性，属性值为`agent class`，该类必须包含`agentmain`方法，`agentmain`方法可以有两种形式：
 
                    `public static void agentmain(String agentArgs, Instrumentation inst);` （两个方法同时出现时，该方法优先级较高）
 
                     `public static void agentmain(String agentArgs);`
 
-    `attach`模式`java agent`也是由`system class loader`负责加载`（ClassLoader.getSystemClassLoader）`。
+`attach`模式`java agent`也是由`system class loader`负责加载`（ClassLoader.getSystemClassLoader）`。
