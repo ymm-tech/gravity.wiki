@@ -201,4 +201,120 @@ end.......
 
 ### 三、字节码
 字节码结构，字节码指令解析相关文章较多，这里不在赘述，可以参考相关文章：[字节码简介](https://dzone.com/articles/introduction-to-java-bytecode) ，[官方文档](https://docs.oracle.com/javase/specs/jvms/se8/html/index.html)。
+    
+基于字节码操作衍生出的框架有很多，主流的有`ASM`、`Apache BCEL`、`Javassist`、`cglib`、`Byte Buddy`等等（`JDK`动态代理，如果从动态创建`class`方面来说，也可以当作`JDK`自带的一个字节码框架）， 各自有各自的特性，资料也很多，这里不在赘述。字节码操作应用范围在`Spring AOP`，`ORM`框架，热部署，诊断检测框架中都很常见，甚至一些大家写的自研中间件中也很常见。
+
+如果不讨论字节码操作方面，从字节码本身应用场景出发，字节码不仅作为`JVM`加载`class`的基石，还有其他很多应用场景，比如大家在开发中间件框架时，绝大多数情况，对于目标`class`的判断更多是通过反射实现，基于反射，可以获取一个`class`的绝大部分信息，在绝大部分场景下是没有问题的，但是对于一个面向管理生命周期的框架，通过反射可能不是最优解决方式。
+
+比如`Servlet3.0`中的`ServletContainerInitializer`，通过在实现类上配置`@HandlesTypes`注解，即可在`Servlet`启动阶段获取`@HandlesTypes`注解上标注的类的实现类。比如`spring`中的`SpringServletContainerInitializer`就实现了`ServletContainerInitializer`。
+```java
+@HandlesTypes(WebApplicationInitializer.class)
+public class SpringServletContainerInitializer implements ServletContainerInitializer {
+    @Override
+    public void onStartup(@Nullable Set<Class<?>> webAppInitializerClasses, ServletContext servletContext)
+            throws ServletException {
+     ......
+    }
+}
+```
+
+这时候用户实现的`WebApplicationInitializer`的相关`class`，不需要配置`SPI（Service Provider Interface）`，也没有`APT(Annotation Processing Tool)`做相关处理，也没有其他相关配置，但是在启动阶段，可以被发现处理，这时候需要研究下是如何实现的。
+
+可以参考`tomcat`对于`ServletContainerInitializer`的处理方式，`org.apache.catalina.startup.ContextConfig#checkHandlesTypes`
+```java
+protected void checkHandlesTypes(JavaClass javaClass,
+            Map<String,JavaClassCacheEntry> javaClassCache) {
+......
+            populateJavaClassCache(className, javaClass, javaClassCache);
+            JavaClassCacheEntry entry = javaClassCache.get(className);
+            if (entry.getSciSet() == null) {
+                try {
+                    populateSCIsForCacheEntry(entry, javaClassCache);
+                } catch (StackOverflowError soe) {
+                    throw new IllegalStateException(sm.getString(
+                            "contextConfig.annotationsStackOverflow",
+                            context.getName(),
+                            classHierarchyToString(className, entry, javaClassCache)));
+                }
+            }
+......
+}
+ 
+private void populateJavaClassCache(String className, JavaClass javaClass,
+            Map<String,JavaClassCacheEntry> javaClassCache) {
+        if (javaClassCache.containsKey(className)) {
+            return;
+        }
+ 
+        // Add this class to the cache
+        javaClassCache.put(className, new JavaClassCacheEntry(javaClass));
+ 
+        populateJavaClassCache(javaClass.getSuperclassName(), javaClassCache);
+ 
+        for (String interfaceName : javaClass.getInterfaceNames()) {
+            populateJavaClassCache(interfaceName, javaClassCache);
+        }
+}
+ 
+private void populateJavaClassCache(String className,
+            Map<String,JavaClassCacheEntry> javaClassCache) {
+        if (!javaClassCache.containsKey(className)) {
+            String name = className.replace('.', '/') + ".class";
+            try (InputStream is = context.getLoader().getClassLoader().getResourceAsStream(name)) {
+                if (is == null) {
+                    return;
+                }
+                ClassParser parser = new ClassParser(is);
+                JavaClass clazz = parser.parse();
+                populateJavaClassCache(clazz.getClassName(), clazz, javaClassCache);
+            } catch (ClassFormatException e) {
+                log.debug(sm.getString("contextConfig.invalidSciHandlesTypes",
+                        className), e);
+            } catch (IOException e) {
+                log.debug(sm.getString("contextConfig.invalidSciHandlesTypes",
+                        className), e);
+            }
+        }
+}
+```
+`org.apache.tomcat.util.bcel.classfile.ClassParser#parse`相关代码:
+```java
+public JavaClass parse() throws IOException, ClassFormatException {
+        /****************** Read headers ********************************/
+        // Check magic tag of class file
+        readID();
+        // Get compiler version
+        readVersion();
+        /****************** Read constant pool and related **************/
+        // Read constant pool entries
+        readConstantPool();
+        // Get class information
+        readClassInfo();
+        // Get interface information, i.e., implemented interfaces
+        readInterfaces();
+        /****************** Read class fields and methods ***************/
+        // Read class fields, i.e., the variables of the class
+        readFields();
+        // Read class methods, i.e., the functions in the class
+        readMethods();
+        // Read class attributes
+        readAttributes();
+ 
+        // Return the information we have gathered in a new object
+        return new JavaClass(class_name, superclass_name,
+                access_flags, constant_pool, interface_names,
+                runtimeVisibleAnnotations);
+    }
+ 
+ private void readID() throws IOException, ClassFormatException {
+        if (dataInputStream.readInt() != MAGIC) {
+            throw new ClassFormatException("It is not a Java .class file");
+        }
+    }
+```
+可以看到`class`的解析并不是直接通过反射获取关键信息，是通过`BCEL`的`ClassParser`获取`class`字节流，解析字节码，获取关键信息。像这种解析字节码方式获取关键信息，而不是通过很常见常用的反射方式，可能是 1.为了避免加载过多无用的`class`，占用内存空间 2.避免`class`的提前初始化，防止提前触发一些不必要逻辑。
+
+例如`spring`中也有很多解析字节码的操作，比如常见的`org.springframework.context.annotation.ClassPathBeanDefinitionScanner#doScan`中的使用
+
+
 
