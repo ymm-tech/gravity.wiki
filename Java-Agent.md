@@ -199,5 +199,6 @@ end.......
 ```
 可以看到相关的织入逻辑已经成功织入目标`class`中，这个简单的示例只是演示`agent`如何使用，还有一些其他的问题没有考虑，比如`agent`由`system class loader`负责加载，如果用户也引入了`asm`相关包，如何解决类的冲突，与用户资源如何隔离，如何发现用户的资源等等问题。
 
-
+### 三、字节码
+字节码结构，字节码指令解析相关文章较多，这里不在赘述，可以参考相关文章：[字节码简介](https://dzone.com/articles/introduction-to-java-bytecode) ，[官方文档](https://docs.oracle.com/javase/specs/jvms/se8/html/index.html)。
 
