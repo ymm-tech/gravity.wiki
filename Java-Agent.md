@@ -314,7 +314,76 @@ public JavaClass parse() throws IOException, ClassFormatException {
 ```
 可以看到`class`的解析并不是直接通过反射获取关键信息，是通过`BCEL`的`ClassParser`获取`class`字节流，解析字节码，获取关键信息。像这种解析字节码方式获取关键信息，而不是通过很常见常用的反射方式，可能是 1.为了避免加载过多无用的`class`，占用内存空间 2.避免`class`的提前初始化，防止提前触发一些不必要逻辑。
 
-例如`spring`中也有很多解析字节码的操作，比如常见的`org.springframework.context.annotation.ClassPathBeanDefinitionScanner#doScan`中的使用
+例如`spring`中也有很多解析字节码的操作，比如常见的`org.springframework.context.annotation.ClassPathBeanDefinitionScanner#doScan`中的使用:
+```java
+protected Set<BeanDefinitionHolder> doScan(String... basePackages) {
+......
+Set<BeanDefinition> candidates = findCandidateComponents(basePackage);
+......
+}
+ 
+//org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider#findCandidateComponents
+public Set<BeanDefinition> findCandidateComponents(String basePackage) {
+        ......
+            return scanCandidateComponents(basePackage);
+        ......
+}
+ 
+//org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider#scanCandidateComponents
+private Set<BeanDefinition> scanCandidateComponents(String basePackage) {
+......
+MetadataReader metadataReader = getMetadataReaderFactory().getMetadataReader(resource);
+......
+}
+ 
+//org.springframework.core.type.classreading.SimpleMetadataReaderFactory#getMetadataReader(org.springframework.core.io.Resource)
+@Override
+    public MetadataReader getMetadataReader(Resource resource) throws IOException {
+        return new SimpleMetadataReader(resource, this.resourceLoader.getClassLoader());
+}
+//org.springframework.core.type.classreading.SimpleMetadataReader#SimpleMetadataReader
+SimpleMetadataReader(Resource resource, @Nullable ClassLoader classLoader) throws IOException {
+        SimpleAnnotationMetadataReadingVisitor visitor = new SimpleAnnotationMetadataReadingVisitor(classLoader);
+        getClassReader(resource).accept(visitor, PARSING_OPTIONS);
+        this.resource = resource;
+        this.annotationMetadata = visitor.getMetadata();
+    }
+ 
+    private static ClassReader getClassReader(Resource resource) throws IOException {
+        try (InputStream is = resource.getInputStream()) {
+            try {
+                return new ClassReader(is);
+            }
+            catch (IllegalArgumentException ex) {
+                throw new NestedIOException("ASM ClassReader failed to parse class file - " +
+                        "probably due to a new Java class file version that isn't supported yet: " + resource, ex);
+            }
+        }
+    }
+```
+上述代码可以看到`spring`使用`asm`的`ClassReader`，使用`visitor`模式，解析目标类。
+
+正因为使用这种方式，对于常见的`@Controller`，`@Service`，`@Repository`，`@Component`的注解判断其实也是通过字符串，而不是通过反射获取目标注解，然后进行`equals`判断。
+```java
+//org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider#registerDefaultFilters
+protected void registerDefaultFilters() {
+this.includeFilters.add(new AnnotationTypeFilter(Component.class));
+......
+}
+ 
+//org.springframework.core.type.filter.AnnotationTypeFilter#matchSelf
+    @Override
+    protected boolean matchSelf(MetadataReader metadataReader) {
+        AnnotationMetadata metadata = metadataReader.getAnnotationMetadata();
+        return metadata.hasAnnotation(this.annotationType.getName()) ||
+                (this.considerMetaAnnotations && metadata.hasMetaAnnotation(this.annotationType.getName()));
+    }
+```
+通过上述步骤，`spring`就可以既完成了`BeanDefinition`的扫描，不用提前初始化`class`（因为反射可能会导致当前`class`引用的其他`class`初始化），又排除了无效`class`的提前初始化。
+
+例如`spring aop`配置的切点，对于注解成配置的`@Retention(RetentionPolicy.CLASS)`级别的（`CLASS`级别只存在于`class`文件中，反射获取不到，`RUNTIME`级别存在于运行时，可以反射获取到），依旧可以命中该切点，正是因为使用的字节码解析，而不是通过反射。
+
+所以对于一个管理生命周期的框架来说，解析字节码可能是个很常见的操作，对于常见的中间件组件，直面字节码解析可能较少，通过反射会更常见一些。
 
 
 
