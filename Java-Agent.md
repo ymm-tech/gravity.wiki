@@ -385,5 +385,27 @@ this.includeFilters.add(new AnnotationTypeFilter(Component.class));
 
 所以对于一个管理生命周期的框架来说，解析字节码可能是个很常见的操作，对于常见的中间件组件，直面字节码解析可能较少，通过反射会更常见一些。
 
+### 四、如何获取一个class的字节码
+常规看`class`的字节码很简单，`ide`中就可以看到，如果有源码包，在`ide`中甚至可以直接看一个第三方`class`的源码。但是对于运行时生成的`class`，就没办法直接看到字节码了。
 
+对于`JDK动态代理/cglib`可以通过配置`-Dsun.misc.ProxyGenerator.saveGeneratedFiles=true / -Dcglib.debugLocation=PATH`获取动态生成的`class`，但是限制大，只能获取各自场景的，不能很随意。
 
+一种方式是通过`java agent`，利用`Instrumentation和ClassFileTransformer`可以获取到类的字节码了，但是对于已经加载过的类，如果想获取的话，必须触发`java.lang.instrument.Instrumentation#retransformClasses`，才能重新获取到字节码,，而且如果有多个`java agent`，因为顺序原因，可能获取到的字节码不是最终字节码。
+
+还有一种方式使用`sa-jdi.jar`无侵入，直接获取到目标想要的字节码。
+```java
+java  -classpath ".;./bin;%JAVA_HOME%/lib/sa-jdi.jar" -Dsun.jvm.hotspot.tools.jcore.outputDir=D:/dump -Dsun.jvm.hotspot.tools.jcore.PackageNameFilter.pkgList=com.ymm sun.jvm.hotspot.tools.jcore.ClassDump 28984
+通过这种方式，就可以直接在相应目录下，直接获取到正在运行JVM中的class的字节码了
+```
+
+如果还有一些特殊的过滤需求，比如目前这种方式如果在两个`ClassLoader`中有两个相同的`class`类名，会出现文件覆盖现象，可以自己定义导出规则。
+```xml
+<!--首先项目中引入sa-jdi.jar-->
+<dependency>
+            <groupId>jdk.tools</groupId>
+            <artifactId>jdk.tools</artifactId>
+            <version>1.8</version>
+            <scope>system</scope>
+            <systemPath>${JAVA_HOME}/lib/sa-jdi.jar</systemPath>
+        </dependency>
+```
